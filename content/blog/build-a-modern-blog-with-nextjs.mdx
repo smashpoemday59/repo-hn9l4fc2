@@ -1,0 +1,290 @@
+---
+title: "Build a Modern Blog with Next.js, MDX, and Contentlayer"
+description: "Learn how to build a fully featured blog with markdown rendering, syntax highlighting, and an auto-generated table of contents using Next.js 13."
+image: /images/blog/blog-post-1.jpg
+date: "2023-04-15"
+authors:
+  - shadcn
+---
+
+Building a blog has never been easier thanks to the powerful combination of Next.js, MDX, and Contentlayer. In this post, we'll explore how to set up a modern blog with features like **syntax highlighting**, a **table of contents**, and rich **markdown rendering**.
+
+## Getting Started
+
+Before diving into the code, let's understand the tools we'll be using:
+
+- **Next.js 13** with the new App Router for routing and server components
+- **MDX** for writing content with JSX support
+- **Contentlayer** for type-safe content management
+- **rehype-pretty-code** for syntax highlighting
+- **mdast-util-toc** for generating a table of contents
+
+### Installing Dependencies
+
+First, install the required packages:
+
+```bash
+pnpm add contentlayer next-contentlayer rehype-pretty-code rehype-slug rehype-autolink-headings remark-gfm shiki
+```
+
+Then add the dev dependencies for the table of contents:
+
+```bash
+pnpm add -D mdast-util-toc remark unist-util-visit
+```
+
+## Setting Up Contentlayer
+
+Contentlayer transforms your MDX files into type-safe JSON data. Here's how to configure it:
+
+```ts title="contentlayer.config.ts"
+import { defineDocumentType, makeSource } from "contentlayer/source-files"
+
+export const Post = defineDocumentType(() => ({
+  name: "Post",
+  filePathPattern: `blog/**/*.mdx`,
+  contentType: "mdx",
+  fields: {
+    title: { type: "string", required: true },
+    description: { type: "string" },
+    date: { type: "date", required: true },
+    published: { type: "boolean", default: true },
+    image: { type: "string", required: true },
+    authors: {
+      type: "list",
+      of: { type: "string" },
+      required: true,
+    },
+  },
+}))
+```
+
+### Configuring Rehype Plugins
+
+The rehype plugins handle syntax highlighting and heading anchors:
+
+```js title="contentlayer.config.js"
+export default makeSource({
+  contentDirPath: "./content",
+  documentTypes: [Post],
+  mdx: {
+    remarkPlugins: [remarkGfm],
+    rehypePlugins: [
+      rehypeSlug,
+      [
+        rehypePrettyCode,
+        {
+          theme: "github-dark",
+          onVisitLine(node) {
+            if (node.children.length === 0) {
+              node.children = [{ type: "text", value: " " }]
+            }
+          },
+        },
+      ],
+      [
+        rehypeAutolinkHeadings,
+        {
+          properties: {
+            className: ["subheading-anchor"],
+            ariaLabel: "Link to section",
+          },
+        },
+      ],
+    ],
+  },
+})
+```
+
+## Rendering MDX Content
+
+The `Mdx` component uses `useMDXComponent` from Contentlayer to render the compiled MDX:
+
+```tsx title="components/mdx-components.tsx"
+import { useMDXComponent } from "next-contentlayer/hooks"
+
+interface MdxProps {
+  code: string
+}
+
+export function Mdx({ code }: MdxProps) {
+  const Component = useMDXComponent(code)
+
+  return (
+    <div className="mdx">
+      <Component components={components} />
+    </div>
+  )
+}
+```
+
+### Custom Components
+
+You can pass custom components to override default HTML elements:
+
+```tsx
+const components = {
+  h1: ({ className, ...props }) => (
+    <h1
+      className={cn(
+        "mt-2 scroll-m-20 text-4xl font-bold tracking-tight",
+        className
+      )}
+      {...props}
+    />
+  ),
+  pre: ({ className, ...props }) => (
+    <pre
+      className={cn(
+        "mb-4 mt-6 overflow-x-auto rounded-lg border bg-black py-4",
+        className
+      )}
+      {...props}
+    />
+  ),
+  code: ({ className, ...props }) => (
+    <code
+      className={cn(
+        "relative rounded border px-[0.3rem] py-[0.2rem] font-mono text-sm",
+        className
+      )}
+      {...props}
+    />
+  ),
+}
+```
+
+## Building the Table of Contents
+
+A table of contents enhances navigation for longer posts. We generate it from the markdown AST.
+
+### Extracting Headings
+
+The `getTableOfContents` function parses the raw markdown and builds a nested structure:
+
+```ts title="lib/toc.ts"
+import { toc } from "mdast-util-toc"
+import { remark } from "remark"
+
+export async function getTableOfContents(
+  content: string
+): Promise<TableOfContents> {
+  const result = await remark().use(getToc).process(content)
+  return result.data
+}
+```
+
+### Active Heading Tracking
+
+We use `IntersectionObserver` to highlight the currently visible section:
+
+```tsx title="components/toc.tsx"
+function useActiveItem(itemIds: (string | undefined)[]) {
+  const [activeId, setActiveId] = React.useState<string>("")
+
+  React.useEffect(() => {
+    const observer = new IntersectionObserver(
+      (entries) => {
+        entries.forEach((entry) => {
+          if (entry.isIntersecting) {
+            setActiveId(entry.target.id)
+          }
+        })
+      },
+      { rootMargin: "0% 0% -80% 0%" }
+    )
+
+    itemIds?.forEach((id) => {
+      if (!id) return
+      const element = document.getElementById(id)
+      if (element) observer.observe(element)
+    })
+
+    return () => {
+      itemIds?.forEach((id) => {
+        if (!id) return
+        const element = document.getElementById(id)
+        if (element) observer.unobserve(element)
+      })
+    }
+  }, [itemIds])
+
+  return activeId
+}
+```
+
+## Styling with Tailwind CSS
+
+Tailwind's typography plugin makes styling prose content a breeze. Combined with custom MDX components, you get beautiful rendered content.
+
+### Code Block Styles
+
+The `rehype-pretty-code` output requires some custom CSS:
+
+```css title="styles/mdx.css"
+[data-rehype-pretty-code-fragment] code {
+  @apply grid min-w-full break-words rounded-none border-0
+    bg-transparent p-0 text-sm text-black;
+  counter-reset: line;
+  box-decoration-break: clone;
+}
+
+[data-rehype-pretty-code-fragment] .line {
+  @apply px-4 py-1;
+}
+
+[data-rehype-pretty-code-fragment] .line--highlighted {
+  @apply bg-slate-300 bg-opacity-10;
+}
+```
+
+### Dark Mode Support
+
+Dark mode is handled by `next-themes` and Tailwind's `dark:` variant:
+
+```tsx
+import { ThemeProvider } from "next-themes"
+
+export function Providers({ children }) {
+  return (
+    <ThemeProvider attribute="class" defaultTheme="system" enableSystem>
+      {children}
+    </ThemeProvider>
+  )
+}
+```
+
+## Putting It All Together
+
+Here's the final blog post page component that combines everything:
+
+```tsx title="app/(marketing)/blog/[...slug]/page.tsx"
+export default async function PostPage({ params }) {
+  const post = await getPostFromParams(params)
+  if (!post) notFound()
+
+  const toc = await getTableOfContents(post.body.raw)
+
+  return (
+    <article className="container relative max-w-3xl py-6 lg:py-10">
+      <div>
+        <h1 className="font-heading text-4xl lg:text-5xl">{post.title}</h1>
+      </div>
+      <Mdx code={post.body.code} />
+      <DashboardTableOfContents toc={toc} />
+    </article>
+  )
+}
+```
+
+## Conclusion
+
+With this setup, you have a fully featured blog that includes:
+
+1. **Type-safe content** managed by Contentlayer
+2. **Rich markdown rendering** with custom MDX components
+3. **Syntax highlighting** powered by Shiki via rehype-pretty-code
+4. **Auto-generated table of contents** with active section tracking
+5. **Dark mode support** using next-themes
+
+The combination of these tools gives you a blog that's both developer-friendly to maintain and delightful for readers to navigate.
